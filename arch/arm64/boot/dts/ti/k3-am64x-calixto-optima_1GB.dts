@@ -315,6 +315,8 @@
 	status = "okay";
 	non-removable;
 	ti,driver-strength-ohm = <50>;
+	/* eMMC RST_n follows PORZ_OUT only: send pre-idle before reboot */
+	calixto,emmc-pre-idle-on-shutdown;
 	bootph-all;
 };
 

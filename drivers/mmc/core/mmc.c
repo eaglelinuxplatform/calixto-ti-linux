@@ -2134,6 +2134,38 @@ static int _mmc_flush_cache(struct mmc_host *host)
 	return err;
 }
 
+/*
+ * Boot from an eMMC boot partition (BOOT_PARTITION_ENABLE set) needs the
+ * eMMC in pre-boot state when the SoC ROM runs. On boards where a warm
+ * reset does not reset the eMMC (RST_n not driven, supply stays on), put
+ * the eMMC back in pre-boot state with CMD0 GO_PRE_IDLE_STATE as the last
+ * command before shutdown/reboot. Enabled per host with the device tree
+ * property "calixto,emmc-pre-idle-on-shutdown".
+ */
+#define MMC_GO_PRE_IDLE_ARG			0xF0F0F0F0
+#define EXT_CSD_PART_CONFIG_BOOT_EN_MASK	(0x7 << 3)
+
+static void mmc_go_pre_idle(struct mmc_host *host)
+{
+	struct mmc_command cmd = {
+		.opcode	= MMC_GO_IDLE_STATE,
+		.arg	= MMC_GO_PRE_IDLE_ARG,
+		.flags	= MMC_RSP_NONE | MMC_CMD_BC,
+	};
+
+	/* Opt-in per board: only hosts marked in the device tree */
+	if (!of_property_read_bool(mmc_dev(host)->of_node,
+				   "calixto,emmc-pre-idle-on-shutdown"))
+		return;
+
+	if (mmc_card_is_removable(host) ||
+	    !(host->card->ext_csd.part_config & EXT_CSD_PART_CONFIG_BOOT_EN_MASK))
+		return;
+
+	mmc_wait_for_cmd(host, &cmd, 0);
+	mmc_delay(1);
+}
+
 static int _mmc_suspend(struct mmc_host *host, enum mmc_poweroff_type pm_type)
 {
 	unsigned int notify_type = EXT_CSD_POWER_OFF_SHORT;
@@ -2166,6 +2198,8 @@ static int _mmc_suspend(struct mmc_host *host, enum mmc_poweroff_type pm_type)
 		err = mmc_deselect_cards(host);
 
 	if (!err) {
+		if (pm_type == MMC_POWEROFF_SHUTDOWN)
+			mmc_go_pre_idle(host);
 		mmc_power_off(host);
 		mmc_card_set_suspended(host->card);
 	}
